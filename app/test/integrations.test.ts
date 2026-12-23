@@ -71,7 +71,9 @@ test('the event hook receives the kinds it subscribed to and nothing else', asyn
     assert.ok(off, 'installed');
     emit(db, 'run.opened', 'system', { runId: 'r1' });
     emit(db, 'ask.opened', 'agent:scout', { askId: 'q1', prompt: 'which one?' }, 'a1');
-    for (let i = 0; i < 40 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 100));
+    // The shell creates the file before `cat` has written to it.
+    const written = () => existsSync(out) && readFileSync(out, 'utf8').endsWith('\n');
+    for (let i = 0; i < 80 && !written(); i++) await new Promise((r) => setTimeout(r, 100));
     const lines = readFileSync(out, 'utf8').trim().split('\n');
     assert.equal(lines.length, 1);
     const e = JSON.parse(lines[0]!) as { kind: string; payload: { askId: string }; subject: string };

@@ -12,8 +12,7 @@ import { readToken } from '@/shared/api/client';
  * and not a bare pty: reconnecting reattaches and the scrollback is still there.
  *
  * Read-only until you take control, and that is a CORRECTNESS rule rather than
- * a security one — two writers on one pty interleave, so while you drive, the
- * agent's input is refused rather than queued.
+ * a security one: two writers on one pty interleave.
  */
 export function TerminalView({ session }: { session: string | null }) {
   const host = useRef<HTMLDivElement>(null);
@@ -38,7 +37,11 @@ export function TerminalView({ session }: { session: string | null }) {
       `${proto}://${location.host}/ws/terminal?session=${encodeURIComponent(session)}&token=${encodeURIComponent(readToken())}`,
     );
     ws.current = sock;
-    sock.onopen = () => setState('attached');
+    sock.onopen = () => {
+      setState('attached');
+      // The server attaches read-only until it is asked for more.
+      if (driving) sock.send(JSON.stringify({ type: 'control', grant: true }));
+    };
     sock.onclose = () => setState('closed');
     sock.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : '');
 
@@ -79,8 +82,8 @@ export function TerminalView({ session }: { session: string | null }) {
       <div ref={host} className="h-[460px] overflow-hidden rounded-lg border border-border bg-[#0b0d11] p-2" />
       <Note className="mt-2">
         {driving
-          ? 'You are driving. Agent input is refused for the duration, not queued — a queued action would resume into a shell that has moved.'
-          : 'Read-only. Click Take control to type. Every human command is attributed in the audit trail.'}
+          ? 'You are typing into this agent\'s own shell. The loop starts its turns at the same prompt, so leave it empty and release control when you are done.'
+          : 'Read-only. Click Take control to type. Taking and releasing control is recorded in the event log.'}
       </Note>
     </div>
   );

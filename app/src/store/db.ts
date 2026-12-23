@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { ADDITIVE_MIGRATIONS, SCHEMA, SCHEMA_VERSION } from './schema.ts';
 
 export type Db = Database.Database;
@@ -14,6 +16,8 @@ export interface OpenOptions {
 }
 
 export function open(path: string, opts: OpenOptions = {}): Db {
+  // SQLite creates the file but not the directory, and a first start has neither.
+  if (!opts.readonly) mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, opts.readonly ? { readonly: true } : {});
   db.pragma('journal_mode = WAL');
   db.pragma(`synchronous = ${opts.synchronous ?? 'FULL'}`);

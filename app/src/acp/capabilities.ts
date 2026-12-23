@@ -81,7 +81,7 @@ export const HARNESSES: Record<string, HarnessCapability> = {
     elicitation: 'sse-permission',
   },
   gemini: {
-    id: 'gemini', acpxAgent: 'gemini', vendor: 'antigravity', cli: 'gemini',
+    id: 'gemini', acpxAgent: 'gemini', vendor: 'gemini', cli: 'gemini',
     steering: false, liveQueue: false, interrupt: true, subagents: false,
     resume: 'cold', forkHistory: 'none', systemPromptOverride: false,
     effortConfig: false, elicitation: 'sse-permission',

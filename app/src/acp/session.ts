@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
+import { agentEnv } from '../supervisor/isolation.ts';
 import { type AcpEvent, interpret, parseNdjson } from './events.ts';
 
 /**
@@ -96,7 +97,7 @@ export const acpxBin = (): string => process.env['AOA_ACPX_BIN'] ?? 'acpx';
 export const acpxRunner: Runner = {
   run(args, input, onOutput) {
     return new Promise((resolve) => {
-      const child = spawn(acpxBin(), args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(acpxBin(), args, { stdio: ['pipe', 'pipe', 'pipe'], env: agentEnv() });
       // Concatenated as bytes and decoded once: appending chunk by chunk
       // decodes each on its own, and a multi-byte character split across two
       // chunks came out as two replacement characters.
@@ -227,7 +228,7 @@ export async function execOnce(
 export function detectRateLimit(res: PromptResult): { limited: boolean; retryAfterMs?: number } {
   const hay = `${res.stderr}\n${res.text}`.toLowerCase();
   const limited =
-    /usage limit|quota reached|rate limit|429|402|balance exhausted|session limit|billing cycle/.test(
+    /usage limit|quota reached|rate limit|\b(?:429|402)\b|balance exhausted|session limit|billing cycle/.test(
       hay,
     );
   if (!limited) return { limited: false };

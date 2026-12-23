@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, normalize, relative, resolve, sep } from 'node:path';
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, normalize, relative, resolve, sep } from 'node:path';
 
 /**
  * The project file browser that Docs is built on.
@@ -28,6 +28,48 @@ export function safeJoin(root: string, rel: string): string | null {
   return target;
 }
 
+/**
+ * Never shown and never written, whoever asks: git's own directory runs code
+ * (hooks, config) and env files hold secrets.
+ */
+function isPrivate(rel: string): boolean {
+  return rel.split(/[/\\]/).some(
+    (s) => /^\.git$/i.test(s) || /^\.env(\..+)?$|\.env$/i.test(s) && !/\.(example|sample|template)$/i.test(s),
+  );
+}
+
+/**
+ * The one way from a requested path to a file.
+ *
+ * `safeJoin` compares strings, and a symlink inside the project can point
+ * anywhere, so the real path is checked too. `rel` is the canonical spelling:
+ * every rule about a path must be applied to that and not to what the client
+ * sent, or `./policies/x.yaml` is a different file from `policies/x.yaml`.
+ */
+function locate(root: string, requested: string): { abs: string; rel: string; realRel: string } | null {
+  const abs = safeJoin(root, requested);
+  if (!abs) return null;
+  try {
+    const realRoot = realpathSync(root);
+    let real: string;
+    try {
+      real = realpathSync(abs);
+    } catch {
+      // Not there yet: its directory must be. A dangling symlink IS there, and
+      // writing through it would create the file wherever it points.
+      if (lstatSync(abs, { throwIfNoEntry: false })) return null;
+      real = join(realpathSync(dirname(abs)), basename(abs));
+    }
+    if (real !== realRoot && !real.startsWith(realRoot + sep)) return null;
+    const rel = relative(resolve(root), abs);
+    const realRel = relative(realRoot, real);
+    if (isPrivate(rel) || isPrivate(realRel)) return null;
+    return { abs: real, rel, realRel };
+  } catch {
+    return null;
+  }
+}
+
 export function tree(root: string, maxEntries = 4000): Entry[] {
   const out: Entry[] = [];
   const walk = (abs: string) => {
@@ -40,15 +82,22 @@ export function tree(root: string, maxEntries = 4000): Entry[] {
     }
     for (const name of items.sort()) {
       if (name.startsWith('.') && name !== '.github') continue;
-      if (SKIP.has(name)) continue;
+      if (SKIP.has(name) || isPrivate(name)) continue;
       const full = join(abs, name);
+      const rel = relative(root, full);
       let st;
       try {
-        st = statSync(full);
+        st = lstatSync(full);
+        if (st.isSymbolicLink()) {
+          // A link out of the project is not part of it, and a linked
+          // directory can loop back on itself.
+          if (!locate(root, rel)) continue;
+          st = statSync(full);
+          if (st.isDirectory()) continue;
+        }
       } catch {
         continue;
       }
-      const rel = relative(root, full);
       if (st.isDirectory()) {
         out.push({ path: rel, name, dir: true });
         walk(full);
@@ -58,7 +107,8 @@ export function tree(root: string, maxEntries = 4000): Entry[] {
       if (out.length >= maxEntries) return;
     }
   };
-  walk(resolve(root));
+  root = resolve(root);
+  walk(root);
   return out;
 }
 
@@ -97,8 +147,10 @@ export function languageOf(path: string): string {
 }
 
 export function readFile(root: string, rel: string): ReadResult | null {
-  const abs = safeJoin(root, rel);
-  if (!abs) return null;
+  const at = locate(root, rel);
+  if (!at) return null;
+  const { abs } = at;
+  rel = at.rel;
   let st;
   try {
     st = statSync(abs);
@@ -118,17 +170,17 @@ export function readFile(root: string, rel: string): ReadResult | null {
     size: st.size,
     modified: st.mtimeMs,
     language: languageOf(rel),
-    readOnly: readOnlyReason(rel),
+    readOnly: readOnlyReason(rel) ?? readOnlyReason(at.realRel),
   };
 }
 
 export function writeFile(root: string, rel: string, content: string): { ok: boolean; error?: string } {
-  const reason = readOnlyReason(rel);
+  const at = locate(root, rel);
+  if (!at) return { ok: false, error: 'not a writable path in this project' };
+  const reason = readOnlyReason(at.rel) ?? readOnlyReason(at.realRel);
   if (reason) return { ok: false, error: reason };
-  const abs = safeJoin(root, rel);
-  if (!abs) return { ok: false, error: 'path escapes the project root' };
   try {
-    writeFileSync(abs, content, 'utf8');
+    writeFileSync(at.abs, content, 'utf8');
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err) };

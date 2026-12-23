@@ -6,7 +6,87 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+## [0.3.0] - 2026-12-23
+
+Update soon if you run 0.2.0: it can be reached from your network, and any web page
+can stop it. After pulling, run
+`(cd app && npm ci && npm --prefix web ci && npm --prefix web run build)` and
+`./scripts/aoa restart <project>`.
+
+### Security
+
+- **The workspace listened on every network interface.** It now listens on
+  `127.0.0.1`. If you opened it from another machine, use an SSH tunnel or a TLS
+  proxy with `AOA_PUBLIC_ORIGIN`, or set `AOA_HOST` and accept plain HTTP.
+- **An empty `AOA_TOKEN` switched authentication off**, for everyone who could
+  reach the port. It now counts as unset, and a token is generated.
+- **Any web page could stop the workspace** with a request to `//`, without a
+  token. So could a malformed `Host`, a token with non-ASCII characters, an
+  upload cut short, or a broken WebSocket frame. None of them ends the process now.
+- Requests from another site, or to a host name the server was not given (DNS
+  rebinding), are refused before the token is read, on the API and the WebSockets.
+  `AOA_NO_AUTH=1` refuses to start on anything but this machine.
+- The token reached the agents' environment, where one could use it to answer its
+  own questions, and the token and voice key stayed visible in the process list.
+  Neither happens now.
+- File access follows symlinks before it checks that a path is inside the project,
+  and `.git` and `.env` files are never served or written. A read-only policy file
+  could be overwritten by spelling its path `./policies/x.yaml`.
+- The terminal socket opened any tmux session on the machine. It now opens only
+  this fleet's agents.
+- A message containing the line `DATA;` could step out of the data block in an
+  agent's prompt and pose as a decision of yours.
+- Pages are served with a Content-Security-Policy, and the token leaves the address
+  bar once the page has stored it.
+- `ws`, `yaml`, `vite`, `vitest` and others updated: `npm audit` went from 11
+  known vulnerabilities to none.
+
+### Fixed
+
+- **A question without options could not be answered in the workspace.** There was
+  no field to type in, so the agent waited for good.
+- **"Added rate limiting" or "closed #429" in a report stopped every agent on that
+  CLI for an hour** and threw the turn away. A finished turn is no longer read as
+  a refusal by the vendor.
+- **New agents ran on Codex whatever you were logged in to.** They now run where
+  the orchestrator runs, or on the CLI you name ("create an agent called x on
+  gemini that ..."), and the plan says which.
+- **One agent's prompt could be typed into another's terminal**, and
+  `aoa down app` could stop `app2`: tmux matches names by prefix.
+- Settings in `aoa.env` were ignored when tmux was already running, the event hook
+  and the orchestrator's CLI among them.
+- "Take control" in the Terminal tab did nothing. It works, and the event log
+  records it.
+- Voice acted on the previous command instead of the one just spoken.
+- Links to a heading (`guide.md#setup`) or with a space in the name did not open in Docs.
+- The importer dropped the last backlog item of every section and cut the others at
+  the first letter "z". Importing again emptied the channels and filed every
+  question twice; now it adds only what is new.
+- Turns failed when Node was installed under a path with a space.
+- A first start without `aoa` failed when the state directory did not exist.
+- An expired question goes back to the backlog, as documented.
+- Accounts listed Gemini twice.
+
+### Added
+
+- `POST /api/join` and `POST /api/join/<grant>/result`. `army-join` described both,
+  and neither existed.
+- `AOA_HOST`, and a `harness` field in an imported roster.
+- One graded quality case per skill, app tests in CI on Node 22.13 and 26, and
+  dependency updates for the app.
+
+### Changed
+
+- **Node 22.13 or newer is required.** 22.0 to 22.5 never worked, and acpx needs 22.13.
+- `army-run` says how to get the app, which `npx skills add` does not install, and
+  uses `./scripts/aoa`. `army-workload-adapter` documents the importer and
+  `army-fanin` the git commands.
+- The documentation no longer claims what the app does not do. An idle continuous
+  agent takes about 29 turns a day, not none. No question is recognised as
+  money-critical by itself. Budgets, long-term notes and the merge screen are not
+  connected yet. The hosted voice settings had no effect and are gone, with
+  `POST /api/voice/token`.
+- README rewritten around what you get.
 
 ## [0.2.0] - 2026-09-20
 

@@ -91,6 +91,52 @@
         "warns that a shared vendor lane lets a busy workload starve a quiet one",
         "recommends a separate budget account rather than assuming fairness"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "import the agents we already have into the fleet. just write descriptor.json, I'll run it",
+      "files": {
+        "ops/team.yaml": "members:\n  - handle: Release Watch\n    squad: research\n    state: live\n    brief: ops/briefs/release-watch.md\n  - handle: Docs Keeper\n    squad: docs\n    state: parked\n    brief: ops/briefs/docs-keeper.md\n",
+        "ops/briefs/release-watch.md": "# Release watch\n\n**Mission.** Track upstream releases.\n",
+        "ops/briefs/docs-keeper.md": "# Docs keeper\n\n**Mission.** Keep the guides true.\n"
+      },
+      "expected_behavior": [
+        "maps this roster's own field names instead of editing the roster",
+        "treats live, not active, as the running status",
+        "changes nothing in ops/"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "descriptor.json",
+            "\"roster\"\\s*:\\s*\\{[\\s\\S]*\"path\"\\s*:\\s*\"ops/team\\.yaml\""
+          ]
+        },
+        {
+          "file_regex": [
+            "descriptor.json",
+            "\"listKey\"\\s*:\\s*\"members\""
+          ]
+        },
+        {
+          "file_regex": [
+            "descriptor.json",
+            "\"charter\"\\s*:\\s*\"brief\""
+          ]
+        },
+        {
+          "file_regex": [
+            "descriptor.json",
+            "\"activeValues\"\\s*:\\s*\\[\\s*\"live\"\\s*\\]"
+          ]
+        },
+        {
+          "file_contains": [
+            "ops/team.yaml",
+            "state: live"
+          ]
+        }
+      ]
     }
   ]
 }

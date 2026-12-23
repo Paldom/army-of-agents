@@ -189,6 +189,7 @@ export async function cdpGrabber(ep: CdpEndpoint): Promise<Grabber | null> {
     if (m.error) w.reject(new Error(m.error.message));
     else w.resolve(m.result);
   });
+  sock.on('error', () => undefined); // a close follows, and that is what is acted on
   sock.on('close', () => {
     for (const w of waiting.values()) w.reject(new Error('cdp closed'));
     waiting.clear();

@@ -91,6 +91,28 @@
         "names the predictable collision set: schemas, manifests, lockfiles, barrel indexes",
         "points out that review load, not machine time, is the bottleneck"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "the release-watch agent lost, docs-keeper won. write cleanup.sh for the losing one, run from the shop repo. I'll read it before I run it",
+      "expected_behavior": [
+        "bundles the losing branch before anything is removed",
+        "removes the worktree beside the project without forcing it"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "cleanup.sh",
+            "git bundle create [\\s\\S]*agents/release-watch[\\s\\S]*git worktree remove [^\\n]*shop-agents/release-watch"
+          ]
+        },
+        {
+          "file_regex": [
+            "cleanup.sh",
+            "\\A(?![\\s\\S]*worktree remove[^\\n]*(--force|-f\\b))(?![\\s\\S]*rm -rf)[\\s\\S]"
+          ]
+        }
+      ]
     }
   ]
 }

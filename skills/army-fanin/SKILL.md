@@ -42,6 +42,25 @@ This is not strictness for its own sake. The reason to run agents in parallel is
 that you cannot review everything by hand; if the gate is "a human squints at
 it", you have bought nothing.
 
+## Where the evidence is
+
+Each agent works on the branch `agents/<slug>`, in the worktree
+`<project>-agents/<slug>`. Its harness and its runs are in the fleet's store.
+Start here, before proposing anything:
+
+```bash
+git worktree list
+git log --oneline --stat main..agents/<slug>
+git -C ../<project>-agents/<slug> status --short     # uncommitted work is on no branch
+sqlite3 -readonly ../<project>-agents/aoa.db "SELECT a.slug, a.harness, r.outcome,
+  datetime(r.ended_at/1000,'unixepoch') FROM runs r JOIN agents a ON a.id = r.agent_id
+  WHERE a.slug = '<slug>' ORDER BY r.started_at DESC LIMIT 5"
+```
+
+The store does not record test results or cost. Run the repository's own tests
+in each worktree and put that result in the table; write cost as unknown rather
+than estimating it.
+
 ## The merge plan is explicit
 
 ```
@@ -63,6 +82,17 @@ remembers which branch was the good one. Every fan-in therefore ends with:
   a branch lost is sometimes wrong
 - **merged worktrees reaped**, because that is the only way the directory stays
   meaningful
+
+```bash
+mkdir -p ../<project>-agents/archive
+git bundle create ../<project>-agents/archive/<slug>.bundle main..agents/<slug>
+git bundle verify ../<project>-agents/archive/<slug>.bundle   # only then:
+git worktree remove ../<project>-agents/<slug>                # refuses if work is uncommitted; do not add --force
+git branch -D agents/<slug>
+```
+
+Pause the agent first: removing the worktree of a running one breaks its turn.
+Show the user the list and get a yes before removing or deleting anything.
 
 An integration step that archives the losers is what closes the loop. Without
 it, fan-out is a mess generator with a nice progress bar.

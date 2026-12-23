@@ -13,6 +13,23 @@ describe('Markdown', () => {
     expect(onNavigate).toHaveBeenCalledWith('../docs/ARCH.md');
   });
 
+  it('hands over the path as written, ampersand included', async () => {
+    const onNavigate = vi.fn();
+    render(<Markdown src="[q and a](q&a.md)" onNavigate={onNavigate} />);
+    await userEvent.click(screen.getByText('q and a'));
+    expect(onNavigate).toHaveBeenCalledWith('q&a.md');
+  });
+
+  it('cannot be talked into an attribute or a script link', () => {
+    const { container } = render(
+      <Markdown
+        src={'[a](https://x.example/" onmouseover="alert(1)) [b](javascript:alert(1)) **<script>alert(1)</script>**'}
+        onNavigate={() => {}}
+      />,
+    );
+    expect(container.querySelector('script, [onmouseover], a[href^="javascript"]')).toBeNull();
+  });
+
   it('sends absolute links out to the browser, not through the file tree', () => {
     const onNavigate = vi.fn();
     render(<Markdown src="[upstream](https://example.com/x)" onNavigate={onNavigate} />);

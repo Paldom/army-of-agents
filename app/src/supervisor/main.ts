@@ -9,6 +9,7 @@ import { type Dispatcher, tick } from './tick.ts';
 import { type Outcome } from './state.ts';
 import { assembleCapsule, renderCapsule } from './memory.ts';
 import { expireAsks } from './hitl.ts';
+import { demoteToBacklog } from '../server/api.ts';
 import { applyResult } from './outcome.ts';
 import { reapExpired } from '../orchestrator/spawn.ts';
 import { acpxRunner, ensureSession, prompt } from '../acp/session.ts';
@@ -150,7 +151,9 @@ async function loop(): Promise<void> {
     try {
       // Every tick: an adopted run has no poller, so this is what completes it.
       reconcile(db);
-      expireAsks(db);          // expiry pauses and reports; it never approves
+      // Expiry pauses and reports; it never approves, and the question goes back
+      // to the backlog instead of vanishing.
+      for (const askId of expireAsks(db)) demoteToBacklog(db, askId);
       reapExpired(db);         // TTL'd children retire with their descendants
       const r = await tick(db, dispatcher, { maxInFlight, reserved: [ORCHESTRATOR_SLUG] });
       if (r.dispatched > 0 || r.lostWake.length > 0) {

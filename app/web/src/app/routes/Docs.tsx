@@ -31,9 +31,14 @@ export function Docs() {
   }, [entries, q, filePath, openDirs]);
 
   const resolve = (href: string) => {
-    const base = filePath?.split('/').slice(0, -1) ?? [];
+    // `#section` and `?query` are not part of the file's name, and a link writes
+    // a space as %20.
+    let path = href.replace(/[?#].*$/, '');
+    try { path = decodeURIComponent(path); } catch { /* a literal % in the name */ }
+    if (!path) return;
+    const base = path.startsWith('/') ? [] : filePath?.split('/').slice(0, -1) ?? [];
     const stack: string[] = [];
-    for (const p of [...base, ...href.split('/')]) {
+    for (const p of [...base, ...path.split('/')]) {
       if (p === '..') stack.pop();
       else if (p && p !== '.') stack.push(p);
     }

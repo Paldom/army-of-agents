@@ -24,9 +24,10 @@ TTY, which is always true for a headless supervisor,
 Escalation is "deny now, loudly" — not "ask and wait". Build a HITL flow on it
 and every question becomes a silent denial.
 
-So: **HITL is agent-initiated, never permission-initiated.** ACP permissions are
-used only as a fail-closed tool boundary (`autoApprove` / `autoDeny`). Questions
-are rows.
+So: **HITL is agent-initiated, never permission-initiated.** Dispatch passes
+`--approve-all`, so a tool call never waits for a person and never stops for one
+either: what an agent must not do without asking has to be in its contract.
+Questions are rows.
 
 ## The cycle
 
@@ -141,6 +142,11 @@ An option that was never offered is not an answer either.
 | **Empty** | A blank submit is not an answer. An options ask needs a chosen option; a free-text ask needs non-whitespace. |
 | **Unknown option** | Answers come from the offered set. |
 
+**Nothing marks an ask as gated for you.** A question an agent files with an
+`ASK:` line is an ordinary one, whatever it is about; only code that calls
+`ask()` with `gated: true` files a gated one. Until yours does, keep verbs that
+move money out of the contracts and out of reach of the agents' shell.
+
 The client echoes back the binding it was shown. If the action or the policy
 moved while the ask sat, the echo no longer matches and the server re-asks.
 
@@ -151,9 +157,11 @@ into a thread. Say that in your docs rather than implying it is airtight.
 
 ## Expiry never approves
 
-An unanswered ask expires by **pausing the agent and filing a report**. It never
-auto-approves, not even with a "safe default" flag. The unresolved decision
-returns to the backlog rather than vanishing.
+A question an agent files has no deadline: it waits, for a week or a month, and
+costs nothing while it does. An ask created with `expiresAt` expires by **pausing
+the agent and filing a report**. It never auto-approves, not even with a "safe
+default" flag. The unresolved decision returns to the backlog rather than
+vanishing.
 
 ## The status distinction the UI must preserve
 

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, X } from 'lucide-react';
 import { useUi } from '@/shared/store/ui';
 import { useWorkspace } from '@/shared/api/queries';
-import { api } from '@/shared/api/client';
 import { Button, Card, CardBody, Chip, Note } from '@/components/ui/primitives';
 
 type VoiceState = 'idle' | 'listening' | 'transcribing' | 'confirming' | 'speaking' | 'error';
@@ -35,14 +34,12 @@ export function VoiceOverlay() {
 
   if (!voiceOpen) return null;
 
-  const start = async () => {
+  const start = () => {
     setError(null);
     const SR = (window as unknown as { webkitSpeechRecognition?: new () => never; SpeechRecognition?: new () => never });
     const Ctor = SR.SpeechRecognition ?? SR.webkitSpeechRecognition;
     if (!Ctor) {
-      // ElevenLabs owns the realtime edge; the browser API is the local fallback.
-      const t = await api.voiceToken().catch(() => null);
-      setError(t?.error ?? 'No speech input available. Set ELEVENLABS_API_KEY for the hosted voice edge.');
+      setError('This browser has no speech recognition.');
       setState('error');
       return;
     }
@@ -52,22 +49,27 @@ export function VoiceOverlay() {
       onerror: () => void; onend: () => void; start: () => void; stop: () => void;
     })();
     recognition.current = rec;
+    // Local to this utterance. Read from state, `onend` saw the transcript as it
+    // was when the button was pressed: nothing the first time, and the PREVIOUS
+    // command every time after.
+    let said = '';
+    setTranscript('');
     rec.lang = 'en-GB';
     rec.interimResults = true;
     rec.continuous = false;
     rec.onresult = (e) => {
-      const said = Array.from({ length: e.results.length }, (_, i) => e.results[i]![0]!.transcript).join(' ');
+      said = Array.from({ length: e.results.length }, (_, i) => e.results[i]![0]!.transcript).join(' ');
       setTranscript(said);
       setState('transcribing');
     };
     rec.onerror = () => { setError('Could not hear that.'); setState('error'); };
-    rec.onend = () => interpret();
+    rec.onend = () => interpret(said);
     setState('listening');
     rec.start();
   };
 
-  const interpret = () => {
-    const said = transcript.toLowerCase().trim();
+  const interpret = (heard: string) => {
+    const said = heard.toLowerCase().trim();
     if (!said) { setState('idle'); return; }
 
     for (const [word, dest] of [['needs', 'needs'], ['orchestrator', 'orchestrator'], ['backlog', 'backlog'],

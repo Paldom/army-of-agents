@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { agentEnv } from '../supervisor/isolation.ts';
 import { interpret } from './events.ts';
 
 /**
@@ -107,7 +108,7 @@ function render(frame: Record<string, unknown>): void {
 // AND the harness it spawned. Killing only the acpx pid leaves the real
 // `claude-agent-acp` running and still holding the session's queue.
 const child = spawn(acpxBin, argv, {
-  stdio: ['pipe', 'pipe', 'inherit'], detached: true, env: { ...process.env, ...jobEnv },
+  stdio: ['pipe', 'pipe', 'inherit'], detached: true, env: agentEnv({ ...process.env, ...jobEnv }),
 });
 
 // Recorded before the first beat so a reconciler always has something to kill,

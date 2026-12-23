@@ -4,6 +4,8 @@ import { chmodSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
+import { agentEnv } from '../supervisor/isolation.ts';
+
 /**
  * A view onto an agent's tmux session.
  *
@@ -49,9 +51,17 @@ export function tmuxAvailable(): boolean {
   }
 }
 
+/**
+ * tmux reads a bare `-t scout` as a PREFIX: with no `scout` session running it
+ * silently picks `scout-2`, and one agent's prompt is typed into another's
+ * pane. `=` asks for the exact name; the trailing colon is required wherever
+ * tmux wants a window or a pane.
+ */
+export const paneTarget = (name: string): string => `=${name}:`;
+
 export function sessionExists(name: string): boolean {
   try {
-    execFileSync('tmux', ['has-session', '-t', name], { stdio: 'ignore' });
+    execFileSync('tmux', ['has-session', '-t', `=${name}`], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -66,16 +76,19 @@ export function ensureSession(name: string, cwd: string): boolean {
   if (!tmuxAvailable()) return false;
   if (sessionExists(name)) return true;
   try {
-    execFileSync('tmux', ['new-session', '-d', '-s', name, '-c', cwd], { stdio: 'ignore' });
+    // If this is what starts the tmux server, the server keeps this
+    // environment and hands it to every later pane.
+    execFileSync('tmux', ['new-session', '-d', '-s', name, '-c', cwd], { stdio: 'ignore', env: agentEnv() });
+    const target = paneTarget(name);
     // A generous history, because the interesting part of an agent run is
     // usually several hundred lines above where you land.
-    execFileSync('tmux', ['set-option', '-t', name, 'history-limit', '10000'], { stdio: 'ignore' });
+    execFileSync('tmux', ['set-option', '-t', target, 'history-limit', '10000'], { stdio: 'ignore' });
     // Don't let viewers resize the agent's terminal. With the default
     // ('latest'), whichever browser attached most recently dictates the pane
     // size for everyone, so a phone opening the tab reflows the session a
     // person on a laptop is reading.
-    execFileSync('tmux', ['set-option', '-t', name, 'window-size', 'manual'], { stdio: 'ignore' });
-    execFileSync('tmux', ['resize-window', '-t', name, '-x', '120', '-y', '34'], { stdio: 'ignore' });
+    execFileSync('tmux', ['set-option', '-t', target, 'window-size', 'manual'], { stdio: 'ignore' });
+    execFileSync('tmux', ['resize-window', '-t', target, '-x', '120', '-y', '34'], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -104,7 +117,7 @@ export function history(session: string, lines = 2000): string {
   try {
     const out = execFileSync(
       'tmux',
-      ['capture-pane', '-p', '-e', '-t', session, '-S', `-${lines}`, '-E', '-1'],
+      ['capture-pane', '-p', '-e', '-t', paneTarget(session), '-S', `-${lines}`, '-E', '-1'],
       { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
     );
     return out.replace(/\n/g, '\r\n');
@@ -137,20 +150,35 @@ export function attach(
 
   let writable = false;
   let term: ReturnType<typeof ptySpawn>;
-  try {
-    term = ptySpawn(
+  let size = { cols: opts.cols ?? 100, rows: opts.rows ?? 30 };
+  const connect = (): void => {
+    const client = ptySpawn(
       'tmux',
-      // -r attaches read-only. Control is a client property, so granting it
-      // means re-attaching rather than trusting the browser not to type.
-      ['attach-session', '-t', session, '-r'],
+      // -r makes tmux itself ignore what this client types. Control is a
+      // property of the client, so granting it means attaching again without
+      // -r; flipping a flag here left tmux still discarding every key.
+      ['attach-session', '-t', `=${session}`, ...(writable ? [] : ['-r'])],
       {
         name: 'xterm-256color',
-        cols: opts.cols ?? 100,
-        rows: opts.rows ?? 30,
+        ...size,
         cwd: process.cwd(),
         env: { ...process.env, TERM: 'xterm-256color' } as Record<string, string>,
       },
     );
+    client.onData((d) => {
+      if (term === client) onData(d); // a replaced client's goodbye is not output
+    });
+    term = client;
+  };
+  const drop = (client: ReturnType<typeof ptySpawn>): void => {
+    try {
+      client.kill();
+    } catch {
+      /* already gone */
+    }
+  };
+  try {
+    connect();
   } catch (err) {
     // A terminal view that cannot open must never take the workspace with it.
     // This threw straight through the websocket handler and killed the server
@@ -158,7 +186,6 @@ export function attach(
     onData(`\r\n[terminal unavailable: ${String(err).slice(0, 160)}]\r\n`);
     return null;
   }
-  term.onData(onData);
 
   return {
     write(data: string) {
@@ -167,20 +194,27 @@ export function attach(
     },
     resize(cols: number, rows: number) {
       try {
-        term.resize(Math.max(20, cols), Math.max(5, rows));
+        const next = { cols: Math.max(20, cols), rows: Math.max(5, rows) };
+        term.resize(next.cols, next.rows);
+        size = next;
       } catch {
         /* a resize race is not worth killing the attachment for */
       }
     },
     grantControl(on: boolean) {
+      if (on === writable) return;
       writable = on;
+      const previous = term;
+      try {
+        connect();
+        drop(previous);
+      } catch (err) {
+        writable = false;
+        onData(`\r\n[could not change control: ${String(err).slice(0, 160)}]\r\n`);
+      }
     },
     close() {
-      try {
-        term.kill();
-      } catch {
-        /* already gone */
-      }
+      drop(term);
     },
   };
 }

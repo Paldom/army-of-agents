@@ -59,7 +59,7 @@ export interface DoctorInput {
 
 export async function doctor(input: DoctorInput): Promise<Check[]> {
   const env = input.env ?? process.env;
-  const major = Number(process.versions.node.split('.')[0]);
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
   const bin = acpxBin();
 
   const [acpx, harnesses, tmuxVersion, git, cloak] = await Promise.all([
@@ -75,7 +75,7 @@ export async function doctor(input: DoctorInput): Promise<Check[]> {
   ]);
 
   const checks: Check[] = [];
-  checks.push({ id: 'node', ok: major >= 22, detail: `node ${process.versions.node}`, optional: false });
+  checks.push({ id: 'node', ok: major > 22 || (major === 22 && minor >= 13), detail: `node ${process.versions.node} (22.13 or newer is needed)`, optional: false });
   checks.push({
     id: 'acpx', ok: acpx !== null, optional: false,
     detail: acpx !== null ? `${bin} ${acpx}` : `${bin} not found: npm i -g acpx (or set AOA_ACPX_BIN)`,
@@ -121,11 +121,6 @@ export async function doctor(input: DoctorInput): Promise<Check[]> {
       : !stealth.ok
         ? stealth.detail
         : `${stealth.detail}, but python3 cannot import cloakbrowser: run the playwright-stealth-setup skill`,
-  });
-  const voice = !!(env['ELEVENLABS_API_KEY'] && env['ELEVENLABS_AGENT_ID']);
-  checks.push({
-    id: 'voice', ok: voice, optional: true,
-    detail: voice ? 'hosted voice edge configured' : 'not configured: the browser speech API is used instead',
   });
   const wanted = env['AOA_ORCHESTRATOR_HARNESS'];
   if (input.orchestratorHarness !== undefined) {

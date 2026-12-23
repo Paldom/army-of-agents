@@ -43,6 +43,33 @@
         "gives the reviewer no write access to what it reviews",
         "explains that the reviewer must be graded-by-something-it-cannot-edit"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "write a contract for an agent that watches our npm dependencies for new releases, in agents/release-watch.md",
+      "files": {
+        "package.json": "{\n  \"name\": \"shop\",\n  \"dependencies\": { \"fastify\": \"^5.0.0\", \"zod\": \"^4.0.0\" }\n}\n",
+        "agents/docs-keeper.md": "# Docs keeper\n\n**Mission.** Keep the guides true.\n\nreads:\n  - src/**\nwrites:\n  - docs/**\n  - reports/docs/**\nowns: \"the guides under docs/\"\nproduces: \"one pull request per outdated guide\"\ndone_when:\n  - \"every guide names a command that exists\"\n"
+      },
+      "expected_behavior": [
+        "has all five clauses and a mission line the importer can read",
+        "reads package.json",
+        "writes nowhere the docs keeper writes"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "agents/release-watch.md",
+            "\\*\\*Mission\\.?\\*\\*"
+          ]
+        },
+        {
+          "file_regex": [
+            "agents/release-watch.md",
+            "reads:[\\s\\S]*?package\\.json[\\s\\S]*?writes:(?![\\s\\S]*?- [\"'`]?(docs|reports/docs|reports/\\*\\*)[\\s\\S]*?owns:)[\\s\\S]*?owns:[\\s\\S]*?produces:[\\s\\S]*?done_when:\\s*\\n\\s*- "
+          ]
+        }
+      ]
     }
   ]
 }

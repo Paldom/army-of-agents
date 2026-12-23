@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { type Runner } from './session.ts';
-import { ensureSession as ensureTmux, tmuxAvailable } from '../server/terminal.ts';
+import { ensureSession as ensureTmux, paneTarget, tmuxAvailable } from '../server/terminal.ts';
 
 /**
  * A Runner that executes acpx inside the agent's own tmux pane.
@@ -25,6 +25,9 @@ import { ensureSession as ensureTmux, tmuxAvailable } from '../server/terminal.t
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PANE = join(HERE, 'pane.ts');
+
+/** Node, this checkout and the job directory can all sit under a path with a space or a quote in it. */
+const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** What the wrapper publishes about itself. See pane.ts. */
 export interface Heartbeat {
@@ -161,10 +164,8 @@ export function tmuxRunner(opts: TmuxRunnerOptions): Runner {
         );
         opts.onJob?.(job);
 
-        // Single-quoted paths from mkdtemp: no metacharacters, but quoted so a
-        // future change to the naming cannot turn into shell injection.
-        const cmd = `${process.execPath} --experimental-strip-types '${PANE}' '${job}'`;
-        execFileSync('tmux', ['send-keys', '-t', opts.session, cmd, 'Enter'], { stdio: 'ignore' });
+        const cmd = `${quote(process.execPath)} --experimental-strip-types ${quote(PANE)} ${quote(job)}`;
+        execFileSync('tmux', ['send-keys', '-t', paneTarget(opts.session), cmd, 'Enter'], { stdio: 'ignore' });
 
         const exitFile = join(job, 'exit');
         const capturePath = join(job, 'stdout.ndjson');

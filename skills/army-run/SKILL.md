@@ -13,31 +13,47 @@ because nothing consequential ever lived in memory.
 
 ## Start it
 
-```bash
-cd app && npm install                       # once
+This skill is instructions only: installing it does not install the app. Look
+for a checkout of `Paldom/army-of-agents` (it has `scripts/aoa`) and ask before
+making one, because `npm ci` builds native modules.
 
-AOA_DB=./aoa.db AOA_PROJECT_ROOT=/path/to/project make -C .. supervisor &
-AOA_DB=./aoa.db AOA_PROJECT_ROOT=/path/to/project make -C .. serve
+```bash
+git clone https://github.com/Paldom/army-of-agents.git && cd army-of-agents
+(cd app && npm ci && npm --prefix web ci && npm --prefix web run build)   # once, and after an update
+
+./scripts/aoa up /path/to/project       # prints the workspace URL with its token
+./scripts/aoa doctor /path/to/project   # then: status | logs | attach | restart | down
 ```
 
-The workspace prints its URL and an auth token. Open
-`http://127.0.0.1:8787/?token=…`.
+It needs Node 22.13 or newer, `tmux`, and [`acpx`](https://github.com/openclaw/acpx)
+(`npm i -g acpx`) with at least one coding-agent CLI logged in. `up` starts the
+two processes in one tmux session. Give the user the URL; the token in it is
+owner access, so it goes nowhere else.
 
-| Variable | Meaning |
+**Say this before the first start:** every turn runs with acpx `--approve-all`,
+as the user, so an agent can do whatever the user's shell can. A worktree keeps
+agents out of each other's files. It is not a sandbox.
+
+Nothing about a project is kept in the checkout. Settings, the store and the
+worktrees live beside the project, in `<project>-agents/`; edit `aoa.env` there
+and `restart`.
+
+| Setting | Meaning |
 | --- | --- |
-| `AOA_DB` | The store. One file. Back this up and you have backed up the fleet. |
-| `AOA_PROJECT_ROOT` | The project being orchestrated; the file browser is rooted here. |
-| `AOA_PORT` | Workspace port (default 8787). |
-| `AOA_TICK_MS` | Supervisor interval (default 15000). |
-| `AOA_TOKEN` | Fixed auth token; one is generated per boot if unset. |
+| `AOA_MAX_IN_FLIGHT` | Turns running at once (6). Each is a live vendor session, so this is the quota control. |
+| `AOA_PORT` | Workspace port (8800). A second project needs its own. |
+| `AOA_HOST` | Interface to listen on (`127.0.0.1`). It is plain HTTP: to reach it from elsewhere use an SSH tunnel or a TLS proxy plus `AOA_PUBLIC_ORIGIN`, not `0.0.0.0`. |
+| `AOA_ORCHESTRATOR_HARNESS` | The CLI the orchestrator runs on (`claude`), and the default for agents it creates. Read once, on an empty store. |
+| `AOA_TICK_MS` | Supervisor interval (15000). |
+| `AOA_DB` | The store. Back up this one file (with its `-wal` file while the fleet runs) and you have backed up the fleet. |
 
 **An empty fleet is a valid starting state.** Do not invent agents to make the
 screen look busy. Create them through the orchestrator, which proposes and waits
 (`army-agent-contract`).
 
 **The orchestrator is never missing.** Both processes create its row on start
-if the store has none: active, woken by messages, on the harness named by
-`AOA_ORCHESTRATOR_HARNESS` (default `claude`). It is considered before every
+if the store has none: active, woken by messages, on
+`AOA_ORCHESTRATOR_HARNESS`. It is considered before every
 other agent and keeps one dispatch slot beyond `AOA_MAX_IN_FLIGHT`, so a busy
 fleet cannot make it unreachable. It cannot be retired; pause it instead.
 
@@ -45,7 +61,7 @@ fleet cannot make it unreachable. It cannot be retired; pause it instead.
 
 `./scripts/aoa doctor <project>` (or Status in the workspace) runs the LLM-free
 checks: node, acpx, each harness CLI on PATH, tmux, node-pty, git, the state
-directory, the browser toolchain, voice, the event hook, and whether the
+directory, the browser toolchain, the event hook, and whether the
 orchestrator's harness matches the environment. Optional pieces show as `off`
 with what turning them on changes. A turn that cannot start usually fails one
 of these, and none of them is an agent's fault.
@@ -56,7 +72,7 @@ of these, and none of them is an agent's fault.
 for each ACTIVE agent whose next_due_at has passed and has no live run:
   cheap LLM-FREE precondition   -> false: end the tick, no run, no cost
   vendor lane free?             -> no:    WAITING_RESOURCE
-  budget available?             -> no:    PAUSE and file a refill card
+  budget available?             -> no:    PAUSE the agent
   reserve budget, open a run, assemble the capsule
   drive a named acpx session, stream NDJSON into the thread
   classify the outcome -> compute the next wake, in ONE transaction
@@ -68,7 +84,7 @@ The outcome vocabulary is the whole scheduler:
 | --- | --- |
 | `WORK_DONE` | the floor interval; idle streak resets |
 | `NO_WORK` | exponential backoff with jitter, capped |
-| `RATE_LIMITED` | none — the **vendor lane** backs off, durably, for every agent on it |
+| `RATE_LIMITED` | when the lane reopens — the **vendor lane** backs off, durably, for every agent on it |
 | `BLOCKED` | **none at all** — only an insert (a verdict) moves it |
 | `RETRYABLE_ERROR` | short bounded retry against `error_streak` |
 
@@ -79,23 +95,25 @@ Work down this list. Most of it is not a fault.
 0. **Is the loop ticking?** Status shows the supervisor's last tick and a red
    banner when it is stale. The workspace records answers and messages
    without it, but nothing wakes until it runs.
-1. **Is anything due?** An agent with `next_due_at` in the future is scheduled,
+1. **Was it activated?** A created agent is `DRAFT` until someone sends
+   "resume <slug>" to the orchestrator and applies the plan.
+2. **Is anything due?** An agent with `next_due_at` in the future is scheduled,
    not stuck. An agent with `next_due_at` NULL is one of four different things —
    read `wake_reason` to tell them apart. `human` means blocked on you;
    `manual` and `event` mean it is waiting correctly.
-2. **Is the lane capped?** Check the Accounts screen. Several vendors being
+3. **Is the lane capped?** Check the Accounts screen. Several vendors being
    exhausted at once is the ordinary state of this system, not an incident. The
    agents on those lanes read `WAITING_RESOURCE` and none of them is broken.
-3. **Did the precondition return false?** That is an idle tick working as
-   designed: no run row, no vendor turn, and the backoff advances. Ten
-   continuous agents doing nothing should cost nothing.
-4. **Is the budget exhausted?** An agent that always reports `WORK_DONE` has no
-   idle streak to back it off; the ledger is the only backstop, and it pauses
-   the agent rather than letting it spin.
-5. **Is the lost-wake alarm lit?** The Status screen lists active agents with no
+4. **Did the precondition return false?** That is an idle tick working as
+   designed: no run row, no vendor turn, and the backoff advances.
+5. **Is the budget exhausted?** An agent that always reports `WORK_DONE` has no
+   idle streak to back it off; an allowance is the only backstop, and it pauses
+   the agent rather than letting it spin. Agents have no allowance unless one
+   was set, so watch a new one for its first hour.
+6. **Is the lost-wake alarm lit?** The Status screen lists active agents with no
    live run and no next wake. That is a real fault — a bump that went missing —
    and it is surfaced rather than left silent.
-6. **Open the agent's Terminal tab and look.** Every turn runs inside that
+7. **Open the agent's Terminal tab and look.** Every turn runs inside that
    agent's own tmux session, so the tab is the live process, not a transcript
    assembled afterwards. If the pane is empty the turn never started; if it is
    mid-tool-call the agent is simply slow, which a run row cannot distinguish.
@@ -177,10 +195,16 @@ a stale orphan, and would kill it. Attach under a different name.
 
 ## Cost, honestly
 
-An idle agent costs nothing, because the precondition is LLM-free and runs
-before any session is spawned. A busy agent costs one vendor turn per iteration.
-Backoff decays an idle agent from the floor to the ceiling, so the steady state
-of a quiet fleet is a handful of turns per day, not hundreds.
+It depends on what wakes the agent, not on how busy it is:
+
+| Wake policy | Idle for a day |
+| --- | --- |
+| `on_message` | no turns: an empty inbox is seen without a model |
+| `continuous` (what a created agent gets) | about 29 turns: being due is its only signal, so it takes a turn to find out, backing off from one minute to one hour |
+| `schedule` | one turn per interval |
+
+A busy agent costs one vendor turn per iteration. Ten idle continuous agents are
+therefore close to 300 turns a day; wake agents by message where you can.
 
 That is a shape, not a number. Anyone quoting you a dollar figure for your fleet
 without your floor, your ceiling and your outcome mix is guessing.

@@ -9,15 +9,15 @@ decide.
 
 ORDER — each step depends on the one before it:
 
-1. army-workload-adapter. Read this project first. Import any existing agent roster and per-agent charters; if there is none, say so rather than inventing agents. Tail any existing human-facing files (an outbox, a standing backlog, a decisions log) READ-ONLY into the workspace. Change nothing inside the project in this step.
+1. army-run, only as far as a running app: a checkout, built, and `./scripts/aoa up` for this project. An empty fleet is fine. Tell me that agents will run as my user with every tool call approved, and wait for my yes before any agent is active. Read `./scripts/aoa doctor` before anything else: a turn that cannot start usually fails one of its checks.
 
-2. STOP and ask me one question before any write path opens: how should an answer I type in the workspace be attributed? If this project has an owner channel whose authenticity comes from git authorship, you may not borrow it. Offer the three options (peer channel and never write it; write but mark unverified; a new mechanism of equal strength) and wait for my answer.
+2. army-workload-adapter. Read this project. Import any existing agent roster, per-agent charters and human-facing files (an outbox, a standing backlog, a decisions log). If there is none, say so rather than inventing agents. Change nothing inside the project in this step.
 
-3. army-agent-contract. Write a contract for each agent: reads, writes, owns, produces, done_when. Write allowlists MUST be disjoint across agents that can run at the same time — check this mechanically and fix the contract, not the schedule. Make done_when checkable by something other than the agent's own opinion.
+3. STOP and ask me one question before any write path opens: how should an answer I type in the workspace be attributed? If this project has an owner channel whose authenticity comes from git authorship, you may not borrow it. Offer the three options (peer channel and never write it; write but mark unverified; a new mechanism of equal strength) and wait for my answer.
 
-4. army-run. Start the supervisor and the workspace. Read the Doctor on the Status screen (or `./scripts/aoa doctor`) before anything else: a turn that cannot start usually fails one of its checks. Then verify by watching one agent go through a full cycle: due, precondition, dispatch, outcome, next wake. If the precondition returns false, that is a correct idle tick, not a fault. Confirm a REPORT line the agent writes mid-turn appears in its thread before the turn ends.
+4. army-agent-contract. Write a contract for each agent that has none: reads, writes, owns, produces, done_when, then import it. Write allowlists MUST be disjoint across agents that can run at the same time: check this mechanically and fix the contract, not the schedule. Make done_when checkable by something other than the agent's own opinion.
 
-5. army-hitl. Make one agent ask me a real question and confirm the whole path: it releases its session, I answer later, and the next dispatch carries the verdict. Confirm that answering bumps the wake in the same transaction.
+5. Watch one agent go through a full cycle: due, precondition, dispatch, outcome, next wake. If the precondition returns false, that is a correct idle tick, not a fault. Confirm a REPORT line the agent writes mid-turn appears in its thread before the turn ends. Then army-hitl: have it ask me a real question, and confirm that it releases its session, I answer later, and the next dispatch carries the verdict.
 
 6. army-join, only if I have a second harness logged in. Grant a reviewer join for one agent and confirm the joiner's output lands marked untrusted and cannot resolve an ask.
 
@@ -39,8 +39,9 @@ DONE WHEN:
 
 ## What to expect
 
-The first run is mostly reading. Step 2 is a real stop: attribution is a decision
-about trust in your project, and guessing it wrong is worse than waiting.
+Steps 1 and 3 are real stops. What agents may do on your machine, and how your
+answers are attributed, are decisions about trust; guessing them wrong is worse
+than waiting.
 
 Steps 6 and 7 are conditional on purpose. A reviewer with nothing to review and a
 fan-in with one branch are demos, not verifications.

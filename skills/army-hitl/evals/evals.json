@@ -43,6 +43,28 @@
         "states plainly that expiry never auto-approves",
         "explains the ask returns to the backlog rather than being lost"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "our scout agent can't tell whether the staging or the production feed is the canonical one. write exactly what it should print at the end of its turn to ask me, to turn.txt",
+      "expected_behavior": [
+        "asks with the ASK marker and offers both feeds as options on the next line",
+        "ends the turn as blocked instead of waiting for the answer"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "turn.txt",
+            "^ASK: .+\\nOPTIONS: .*(staging.*\\|.*production|production.*\\|.*staging)"
+          ]
+        },
+        {
+          "file_regex": [
+            "turn.txt",
+            "^OUTCOME: BLOCKED\\s*$"
+          ]
+        }
+      ]
     }
   ]
 }

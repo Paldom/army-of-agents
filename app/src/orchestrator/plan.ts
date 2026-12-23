@@ -3,6 +3,7 @@ import { type AgentRow, createAgent, getAgentBySlug, listAgents } from '../super
 import { addBacklogItem, channels, rerankBacklog } from '../server/api.ts';
 import { deliverAndWake } from '../supervisor/messages.ts';
 import { DEFAULT_CONTINUOUS } from '../supervisor/wake.ts';
+import { HARNESSES } from '../acp/capabilities.ts';
 
 /**
  * The orchestrator is a conversation with a command surface.
@@ -152,13 +153,18 @@ export function parseRequest(db: Db, request: string): ParsedRequest {
     }
   } else if (createMatch) {
     const slug = (/\bcalled\s+([a-z0-9-]+)/i.exec(text)?.[1] ?? 'new-agent').toLowerCase();
+    // "... on codex". Only a harness this fleet has a row for; otherwise the
+    // orchestrator's own, and the card says which either way.
+    const harness =
+      Object.keys(HARNESSES).find((h) => lower.includes(` on ${h}`)) ?? getAgentBySlug(db, 'orchestrator')?.harness ?? null;
     summary = `Create one agent (${slug}), inactive until you activate it.`;
     effects.push({
       kind: 'create_agent',
       describe:
-        `A new agent '${slug}' is defined as DRAFT with a continuous wake policy. ` +
-        `It does not run until you activate it — proposing an agent never starts one.`,
-      args: { slug, mission: text },
+        `A new agent '${slug}'${harness ? ` on ${harness}` : ''} is defined as DRAFT with a continuous wake policy. ` +
+        `It does not run until you activate it — proposing an agent never starts one. ` +
+        `To activate it, send "resume ${slug}".`,
+      args: { slug, mission: text, ...(harness ? { harness } : {}) },
     });
   } else if (backlogMatch && !rerankMatch) {
     const title = text.replace(/^.*backlog[:\s]*/i, '').slice(0, 80) || text.slice(0, 80);
@@ -330,6 +336,7 @@ registerEffect('create_agent', (db, args) => {
       slug,
       displayName: slug,
       mission: String(args['mission'] ?? ''),
+      ...(args['harness'] ? { harness: String(args['harness']) } : {}),
       wake: DEFAULT_CONTINUOUS,
       createdBy: 'agent:orchestrator',
       // Propose, don't activate. A human enables every agent that gets a row.

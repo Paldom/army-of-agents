@@ -29,6 +29,41 @@ writing anything:
 Steps 1–4 need no change to the workload at all. Ship that, live with it, and
 only then consider a write path.
 
+## The importer
+
+Steps 1–3 are one command in the app's checkout (`army-run` says how to get
+one). It opens nothing in the workload for writing, and running it again files
+only what is new, so a scheduled re-run is how the files are followed.
+
+```json
+{
+  "root": "/path/to/project",
+  "roster": { "path": "agents/roster.yaml" },
+  "outbox": { "path": "OUTBOX.md" },
+  "backlog": { "path": "BACKLOG.md" },
+  "decisions": { "path": "DECISIONS.md" },
+  "digest": { "dir": "reports/daily" }
+}
+```
+
+```bash
+./scripts/aoa up /path/to/project      # first: it creates the store and the orchestrator
+cd app && AOA_DB=/path/to/project-agents/aoa.db \
+  node --experimental-strip-types src/adapters/main.ts descriptor.json
+```
+
+| Key | What it reads |
+| --- | --- |
+| `roster` | YAML with an `agents:` list of `name`, `division`, `status`, `charter`, `cadence`, `harness`. For a roster spelled differently add, inside `roster`: `listKey` (the list), `fields` (an object from these names to its own), `activeValues` (the statuses that mean running) |
+| `outbox` | `## [Q-0001] Title — status: OPEN` blocks, filed as asks |
+| `backlog` | `## Priority 1 — why` sections with `1. **Title**. Question` items |
+| `decisions`, `digest` | a note that the log exists; the newest `YYYY-MM-DD` `.md` files as reports |
+
+Only a status in `activeValues` (default `active`) starts an agent; the rest import as drafts. Check that
+before running it: an active agent takes its first turn on the next tick,
+whatever its cadence. Read the report it prints: `missing` names every path that
+was not there, and a count of 0 means the format did not match.
+
 ## Then ask one question before writing
 
 **How should an answer typed in the workspace be attributed?**
@@ -52,7 +87,8 @@ with signed entries and checksum-verified policy. The fleet must not become a
 route into it:
 
 - A verdict typed in a thread never satisfies a money-critical verb.
-- Those asks render as **not answerable here**, pointing at the signed channel.
+- An ask filed as `gated` renders as **not answerable here**. The importer files
+  none as gated, so leave the signed queue out of `outbox`.
 - The workspace may display that channel. It writes to it never.
 
 ## Five things to carry over from the workload
@@ -93,6 +129,9 @@ read and write allowlists. What breaks is sharing one vendor lane across
 workloads without noticing — the lane is global, so a busy workload starves a
 quiet one. Give the quiet one its own budget account rather than assuming
 fairness.
+
+One store has one `aoa.env`, one project root and one file browser. For two
+repositories that share nothing, `aoa up` each: that is two fleets, on two ports.
 
 ## Related
 

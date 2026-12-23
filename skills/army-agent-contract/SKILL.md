@@ -78,8 +78,15 @@ They are injected per run, not baked into a process. That is precisely why an
 agent can be created at runtime as pure data, and why editing one is a data
 edit rather than a deployment.
 
-Every run pins the revision it ran under, so changing a contract never rewrites
-the meaning of that agent's own history.
+## Getting it into the fleet
+
+Write the contract as a Markdown file with a `**Mission.** …` line and the five
+clauses, list it in a roster, and import it with the command in
+`army-workload-adapter`. The file becomes the agent's system prompt. Asking the
+orchestrator to "create an agent called X that …" is quicker, but the sentence
+you typed is then the whole contract. The import never changes an agent that
+already exists: to revise a contract, retire the agent and import it under a
+new slug, or edit `persona` in the store.
 
 ## Scope creep is a contract bug
 

@@ -4,7 +4,7 @@ import { scanEvents } from '../policy/vendor-guard.ts';
 import { type AgentRow } from './repo.ts';
 import { type Outcome } from './state.ts';
 import { ask } from './hitl.ts';
-import { parseAsks, parseOutcome } from './protocol.ts';
+import { parseAsks, parseMarkers, parseOutcome } from './protocol.ts';
 import { fileTurnReport, ingestMarkers } from './report.ts';
 
 export const MAX_ASKS_PER_TURN = 10;
@@ -27,9 +27,13 @@ export function applyResult(
   runId: string,
   res: PromptResult,
 ): Outcome {
-  // A vendor refusal backs off the LANE, not this agent alone.
+  // A vendor refusal backs off the LANE, not this agent alone. A refused turn
+  // never gets as far as its OUTCOME line, so one that did was not refused:
+  // "added rate limiting" and "closed #429" are the work, and reading them as
+  // a refusal threw the turn away and stopped every agent on the lane.
+  const finished = res.ok && parseMarkers(res.text).some((m) => m.marker === 'OUTCOME');
   const rl = detectRateLimit(res);
-  if (rl.limited) {
+  if (rl.limited && !finished) {
     if (agent.harness) {
       gateVendor(db, agent.harness, Date.now() + (rl.retryAfterMs ?? 3_600_000), 'vendor refused');
     }

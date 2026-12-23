@@ -8,7 +8,7 @@
     {
       "name": "army-of-agents",
       "source": ".",
-      "description": "A continuously running agent-orchestration system with a Slack-like web workspace: named agent sessions, in-thread human-in-the-loop, live terminals, browser takeover, and voice control.",
+      "description": "Keep a team of coding agents working on your own machine and answer them from one Slack-like screen: a thread per agent, questions that wait, live terminals, and changes you approve first.",
       "category": "development"
     }
   ]

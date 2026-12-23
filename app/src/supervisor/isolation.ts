@@ -21,6 +21,18 @@ export interface Isolation {
   degradations: Array<{ dimension: string; state: string; why: string }>;
 }
 
+/**
+ * The workspace's own credentials. An agent holding AOA_TOKEN can answer its
+ * own asks and apply its own plans, so it never reaches an agent's environment.
+ * This closes the accidental path only: agents run as you, and a file you can
+ * read is a file they can read.
+ */
+const OWNER_SECRETS = ['AOA_TOKEN', 'ELEVENLABS_API_KEY'];
+
+export function agentEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !OWNER_SECRETS.includes(k)));
+}
+
 const VENDOR_CONFIG_DIRS = ['.claude', '.codex', '.gemini', '.grok', '.kimi', '.acpx'];
 
 /**

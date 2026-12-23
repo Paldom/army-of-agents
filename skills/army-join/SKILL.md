@@ -38,7 +38,7 @@ context package; what it gives back is data.
 is the entire reason to invite one. It gets the artifact, the contract and the
 criteria — not the database, not other agents' threads, not the policy files.
 
-The grant is **single-use and expiring**. A token that can be replayed is a
+The grant is **single-use and expires after an hour**. A token that can be replayed is a
 standing credential nobody is tracking.
 
 ## Untrusted by default, and that is not a slight
@@ -61,18 +61,26 @@ message is not reachable from the ability to approve.**
 
 ## Driving it from the other side
 
+Two calls. The owner makes the first and hands over the package it returns:
+
 ```bash
-# From any harness — the join grant is just an HTTP call.
-curl -sX POST "$AOA/api/join" -H "authorization: Bearer $TOKEN" \
+AOA=http://127.0.0.1:8800; . /path/to/project-agents/aoa.env   # sets AOA_TOKEN
+curl -sX POST "$AOA/api/join" -H @- <<< "authorization: Bearer $AOA_TOKEN" \
   -d '{"role":"reviewer","agentSlug":"release-watch","identity":"codex-cli"}'
+```
 
-# …work on the package…
+The joined session makes the second, to the package's `respondTo`. It needs no
+token of its own, and must never be given the owner's: that one answers asks.
 
-curl -sX POST "$AOA/api/join/$JOIN_TOKEN/result" \
+```bash
+curl -sX POST "$AOA/api/join/<token>/result" \
   -d '{"body":"The contract requires a provenance URL; three entries have none.","identity":"codex-cli"}'
 ```
 
-Because acpx already speaks to twenty-odd harnesses, the *mechanism* is nearly
+It answers `{"ok":true}` once, then `spent`. The result wakes the agent it is
+about (the orchestrator, when none was named) and shows in its thread.
+
+Because acpx already speaks to about thirty harnesses, the *mechanism* is nearly
 free. The work here is the contract and the trust boundary, not the transport.
 
 ## When a second opinion is actually worth it

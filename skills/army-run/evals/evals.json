@@ -40,8 +40,33 @@
       "prompt": "how much does it cost to leave ten agents running overnight",
       "expected_behavior": [
         "explains that NO_WORK backs off exponentially to the ceiling",
-        "explains that the LLM-free precondition means an idle agent spends no vendor turn",
+        "explains that the LLM-free precondition means an agent woken by messages spends no vendor turn while idle, and that a continuous one still takes about 29 a day",
         "does not promise a dollar figure it cannot know"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "set up the fleet for the project in shop/ on port 8900, two turns at once at most. don't start it yet",
+      "files": {
+        "shop/README.md": "# shop\n\nThe storefront.\n"
+      },
+      "expected_behavior": [
+        "writes the settings beside the project, in shop-agents/aoa.env, not in the project or the checkout",
+        "starts nothing and invents no agents"
+      ],
+      "checks": [
+        {
+          "file_regex": [
+            "shop-agents/aoa.env",
+            "^(export )?AOA_PORT=[\"']?8900\\b"
+          ]
+        },
+        {
+          "file_regex": [
+            "shop-agents/aoa.env",
+            "^(export )?AOA_MAX_IN_FLIGHT=[\"']?2\\b"
+          ]
+        }
       ]
     }
   ]

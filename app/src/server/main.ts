@@ -1,16 +1,17 @@
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 
-import { open } from '../store/db.ts';
+import { emit, open } from '../store/db.ts';
 import * as api from './api.ts';
 import * as files from './files.ts';
 import { thread } from '../supervisor/messages.ts';
 import { proposePlan, applyPlan, listPlans, rejectPlan } from '../orchestrator/plan.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as term from './terminal.ts';
 import { dbPathFor, paneName, stateDir } from '../supervisor/workspace.ts';
 import * as browser from './browser.ts';
@@ -18,6 +19,7 @@ import { doctorCached } from './doctor.ts';
 import { deliverAndWake } from '../supervisor/messages.ts';
 import { installEventHook } from '../supervisor/hooks.ts';
 import { ensureOrchestrator } from '../orchestrator/bootstrap.ts';
+import { type JoinRole, grantJoin, submitResult } from '../orchestrator/join.ts';
 import { loadHarnessesFor } from '../acp/capabilities.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -29,25 +31,90 @@ const projectRoot = process.env['AOA_PROJECT_ROOT'] ?? process.cwd();
 // delete a fleet's memory, and one checkout has to drive any number of projects.
 const dbPath = dbPathFor(projectRoot);
 const port = Number(process.env['AOA_PORT'] ?? 8787);
+// This machine only, unless someone says otherwise. Traffic is plain HTTP, so
+// the token crosses whatever network this is opened to in the clear.
+const host = process.env['AOA_HOST'] || '127.0.0.1';
+const LOOPBACK = host === 'localhost' || host === '::1' || /^127\./.test(host);
 
 /**
  * Workspace auth is the ENTIRE security boundary.
  *
- * The workspace carries owner authority and (in M3) a real shell, so a
- * logged-in browser is the machine. A network control such as a private mesh is
- * not authentication and does not survive a stolen device or a browser left
- * open. A token is the floor, not the ceiling.
+ * The workspace carries owner authority and a real shell, so a logged-in
+ * browser is the machine. A network control such as a private mesh is not
+ * authentication and does not survive a stolen device or a browser left open.
+ * A token is the floor, not the ceiling.
+ *
+ * `||`, not `??`: an empty AOA_TOKEN is a mistake, and an empty token would
+ * match a request that sent none.
  */
-const TOKEN = process.env['AOA_TOKEN'] ?? randomBytes(24).toString('base64url');
+const TOKEN = process.env['AOA_TOKEN'] || randomBytes(24).toString('base64url');
 const REQUIRE_AUTH = process.env['AOA_NO_AUTH'] !== '1';
-
-function authorized(req: { headers: Record<string, unknown> }): boolean {
-  if (!REQUIRE_AUTH) return true;
-  const raw = String(req.headers['authorization'] ?? '');
-  const got = raw.startsWith('Bearer ') ? raw.slice(7) : '';
-  if (got.length !== TOKEN.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(TOKEN));
+if (!REQUIRE_AUTH && !LOOPBACK) {
+  process.stderr.write(`AOA_NO_AUTH=1 serves an owner shell to anyone who can reach ${host}. Refusing to start.\n`);
+  process.exit(1);
 }
+
+const digest = (s: string): Buffer => createHash('sha256').update(s).digest();
+/** Digests, so neither the length nor the encoding of what was sent matters. */
+const isToken = (got: string): boolean => timingSafeEqual(digest(got), digest(TOKEN));
+
+function authorized(req: IncomingMessage): boolean {
+  if (!REQUIRE_AUTH) return true;
+  const raw = req.headers.authorization ?? '';
+  return raw.startsWith('Bearer ') && isToken(raw.slice(7));
+}
+
+// Behind a TLS terminator the browser's Origin is the public name while Host is
+// the internal one; AOA_PUBLIC_ORIGIN names what to accept then.
+const PUBLISHED = (process.env['AOA_PUBLIC_ORIGIN'] ?? '').split(',').map((o) => o.trim()).filter(Boolean);
+
+function hostname(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Is this request addressed to a name we answer to?
+ *
+ * A web page can point its own domain at 127.0.0.1 (DNS rebinding) and become
+ * same-origin with this server. It cannot do that to an IP address or to
+ * `localhost`, so those pass and any other name has to be one we were given.
+ */
+function knownHost(req: IncomingMessage): boolean {
+  const name = hostname(`http://${req.headers.host ?? ''}`);
+  return (
+    name === 'localhost' || name === host || isIP(name.replace(/^\[|\]$/g, '')) !== 0 ||
+    (name !== '' && PUBLISHED.some((o) => hostname(o) === name))
+  );
+}
+
+/** The whole origin is compared — scheme, host, port. Null when the client is not a browser. */
+function sameOrigin(req: IncomingMessage): boolean | null {
+  const origin = req.headers.origin;
+  if (origin === undefined) return null;
+  return origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}` || PUBLISHED.includes(origin);
+}
+
+const MAX_BODY = 5_000_000;
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2',
+};
+/**
+ * Everything on screen was written by an agent, or by whatever an agent read.
+ * React and the markdown renderer escape it; this is what holds if one of them
+ * ever does not. xterm writes its own <style>, hence the one 'unsafe-inline'.
+ */
+const PAGE_HEADERS = {
+  'content-security-policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; " +
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
 
 const db = open(dbPath);
 ensureOrchestrator(db);
@@ -59,6 +126,15 @@ type Handler = (
   q: URLSearchParams,
   params: string[],
 ) => unknown | Promise<unknown>;
+
+/**
+ * The one route the workspace token does not guard: the joiner never gets that
+ * token. The grant in the path is the credential — random, single-use, expiring
+ * — and all it buys is one message marked untrusted.
+ */
+const JOIN_RESULT = /^\/api\/join\/([^/]+)\/result$/;
+/** A label a stranger chose. One short line, so it cannot pass for anything else in a thread. */
+const identityOf = (v: unknown): string => String(v ?? 'unknown').replace(/[^\w .@:/-]/g, '').slice(0, 64) || 'unknown';
 
 const routes: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/api\/state$/, () => ({
@@ -134,23 +210,6 @@ const routes: Array<[string, RegExp, Handler]> = [
     return { ok: true, slug: a.slug };
   }],
 
-  /**
-   * A short-lived credential for the hosted voice edge. The API key stays on
-   * this side; the browser never sees it.
-   */
-  ['POST', /^\/api\/voice\/token$/, () => {
-    const key = process.env['ELEVENLABS_API_KEY'];
-    const agentId = process.env['ELEVENLABS_AGENT_ID'];
-    if (!key || !agentId) {
-      return {
-        error:
-          'Voice edge not configured. Set ELEVENLABS_API_KEY and ELEVENLABS_AGENT_ID to enable it; ' +
-          'the browser speech API is used as a local fallback until then.',
-      };
-    }
-    return { signedUrl: `https://api.elevenlabs.io/v1/convai/conversation?agent_id=${agentId}` };
-  }],
-
   ['GET', /^\/api\/backlog$/, () => api.listBacklog(db)],
   ['POST', /^\/api\/backlog$/, (b) => {
     const body = b as { title: string; question: string; rationale?: string; tier?: number };
@@ -182,6 +241,24 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/plans\/([^/]+)\/apply$/, (_b, _q, p) => applyPlan(db, p[0]!, 'human:owner')],
   ['POST', /^\/api\/plans\/([^/]+)\/reject$/, (_b, _q, p) => rejectPlan(db, p[0]!, 'human:owner')],
 
+  // ── a session in another harness joins ───────────────────────────────────
+  ['POST', /^\/api\/join$/, (b) => {
+    const body = b as { role?: string; agentSlug?: string; identity?: string };
+    if (!['subagent', 'reviewer', 'hitl_for_agent', 'hitl_for_orchestrator'].includes(body.role ?? '')) {
+      return { error: 'role must be subagent, reviewer, hitl_for_agent or hitl_for_orchestrator' };
+    }
+    if (body.agentSlug && !api.getAgentBySlug(db, body.agentSlug)) return null;
+    return grantJoin(db, {
+      role: body.role as JoinRole, identity: identityOf(body.identity),
+      ...(body.agentSlug ? { agentSlug: body.agentSlug } : {}),
+    });
+  }],
+  ['POST', JOIN_RESULT, (b, _q, p) => {
+    const body = b as { body?: string; identity?: string };
+    if (typeof body.body !== 'string' || !body.body.trim()) return { ok: false, reason: 'empty' };
+    return submitResult(db, p[0]!, body.body, identityOf(body.identity));
+  }],
+
   // ── docs: a project file browser ─────────────────────────────────────────
   ['GET', /^\/api\/files$/, () => ({ root: projectRoot, entries: files.tree(projectRoot) })],
   ['GET', /^\/api\/file$/, (_b, q) => files.readFile(projectRoot, q.get('path') ?? '')],
@@ -191,26 +268,52 @@ const routes: Array<[string, RegExp, Handler]> = [
   }],
 ];
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  const send = (code: number, payload: unknown, type = 'application/json') => {
-    const body = type === 'application/json' ? JSON.stringify(payload) : String(payload);
-    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
-    res.end(body);
+const server = createServer((req, res) => {
+  // Nothing a client sends may end the process: `GET //` used to, from any web
+  // page, without a token.
+  handle(req, res).catch((err: unknown) => {
+    process.stderr.write(`request failed: ${String(err)}\n`);
+    if (!res.headersSent) res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'bad request' }));
+  });
+});
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const send = (code: number, payload: unknown): void => {
+    res.writeHead(code, {
+      'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+    });
+    res.end(JSON.stringify(payload));
   };
 
+  if (!knownHost(req)) {
+    return send(403, { error: 'unknown Host. Behind a proxy, or under a name of your own, set AOA_PUBLIC_ORIGIN.' });
+  }
+  const url = new URL(`http://workspace${req.url?.startsWith('/') ? req.url : '/'}`);
+
   if (url.pathname.startsWith('/api/')) {
-    if (!authorized(req as never)) return send(401, { error: 'unauthorized' });
+    if (sameOrigin(req) === false) return send(403, { error: 'cross-origin' });
+    const joining = req.method === 'POST' && JOIN_RESULT.test(url.pathname);
+    if (!joining && !authorized(req)) return send(401, { error: 'unauthorized' });
     let body: unknown;
     if (req.method === 'POST' || req.method === 'PUT') {
       const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
+      let size = 0;
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > MAX_BODY) {
+          res.setHeader('connection', 'close');
+          return send(413, { error: 'too large' });
+        }
+        chunks.push(c as Buffer);
+      }
       const raw = Buffer.concat(chunks).toString('utf8');
       try {
         body = raw ? JSON.parse(raw) : {};
       } catch {
         return send(400, { error: 'bad json' });
       }
+      if (!body || typeof body !== 'object') return send(400, { error: 'expected a JSON object' });
     }
     for (const [method, re, handler] of routes) {
       if (req.method !== method) continue;
@@ -227,24 +330,14 @@ const server = createServer(async (req, res) => {
   }
 
   // static web app; unknown paths fall back to index.html so the client owns routing
-  const requested = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  try {
-    let abs = files.safeJoin(WEB, requested);
-    if (!abs) return send(400, 'bad path', 'text/plain');
-    if (!existsSync(abs)) abs = join(WEB, 'index.html');
-    const file = abs;
-    const data = readFileSync(abs);
-    const type = file.endsWith('.js')
-      ? 'text/javascript'
-      : file.endsWith('.css')
-        ? 'text/css'
-        : 'text/html';
-    res.writeHead(200, { 'content-type': type });
-    return res.end(data);
-  } catch {
-    return send(404, 'not found', 'text/plain');
+  let file = files.safeJoin(WEB, url.pathname);
+  if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) file = join(WEB, 'index.html');
+  if (!existsSync(file)) {
+    return send(404, { error: 'the web UI is not built: run `npm ci && npm run build` in app/web' });
   }
-});
+  res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+  res.end(readFileSync(file));
+}
 
 /**
  * Two websocket surfaces: a terminal attached to an agent's tmux session, and a
@@ -255,25 +348,15 @@ const wssTerminal = new WebSocketServer({ noServer: true });
 const wssBrowser = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  const tokenOk =
-    !REQUIRE_AUTH || url.searchParams.get('token') === TOKEN;
+  socket.on('error', () => socket.destroy());
+  const url = new URL(`http://workspace${req.url?.startsWith('/') ? req.url : '/'}`);
   // The agent's browser visits arbitrary pages, and any of them can open a
-  // WebSocket to localhost. A cross-origin upgrade is refused before the
-  // token is even looked at: the terminal socket is a shell. The whole
-  // origin is compared — scheme, host, port — against the request's own
-  // Host, and a client with no Origin at all (not a browser) is admitted only
-  // on the strength of the token, never when auth is off.
-  const host = String(req.headers.host ?? '');
-  const origin = req.headers.origin === undefined ? null : String(req.headers.origin);
-  // Behind a TLS terminator the browser's Origin is the public name while
-  // Host is the internal one; AOA_PUBLIC_ORIGIN names what to accept then.
-  const published = (process.env['AOA_PUBLIC_ORIGIN'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  const sameOrigin =
-    origin === null
-      ? REQUIRE_AUTH
-      : origin === `http://${host}` || origin === `https://${host}` || published.includes(origin);
-  if (!tokenOk || !sameOrigin) {
+  // WebSocket to localhost: the terminal socket is a shell. A client with no
+  // Origin at all (not a browser) is admitted only on the strength of the
+  // token, never when auth is off.
+  const origin = sameOrigin(req);
+  const tokenOk = !REQUIRE_AUTH || isToken(url.searchParams.get('token') ?? '');
+  if (!knownHost(req) || !(origin ?? REQUIRE_AUTH) || !tokenOk) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
@@ -292,12 +375,15 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 wssTerminal.on('connection', (ws: WebSocket, _req: IncomingMessage, url: URL) => {
-  // The query carries the agent slug; the tmux name is namespaced by project,
-  // so two fleets never share a terminal.
-  const slug = url.searchParams.get('session') ?? '';
-  const agent = api.getAgentBySlug(db, slug);
-  const session = agent ? paneName(projectRoot, slug) : slug;
-  if (agent) term.ensureSession(session, projectRoot);
+  // `ws` reports a malformed frame as an error event, and an error event with
+  // no listener ends the process.
+  ws.on('error', () => ws.terminate());
+  // An agent of THIS fleet, by slug or by the tmux name the UI shows. Anything
+  // else on the host's tmux server is somebody's own terminal.
+  const wanted = url.searchParams.get('session') ?? '';
+  const agent = api.listAgents(db).find((a) => a.slug === wanted || paneName(projectRoot, a.slug) === wanted);
+  if (!agent) return ws.close(1008, 'no such agent');
+  const session = paneName(projectRoot, agent.slug);
 
   // Replay first, then attach: the live stream must not start before the
   // history it continues from.
@@ -318,15 +404,20 @@ wssTerminal.on('connection', (ws: WebSocket, _req: IncomingMessage, url: URL) =>
   ws.on('message', (raw: unknown) => {
     let m: { type?: string; data?: string; cols?: number; rows?: number; grant?: boolean };
     try { m = JSON.parse(String(raw)); } catch { return; }
-    if (m.type === 'input' && m.data) att.write(m.data);
-    else if (m.type === 'resize') att.resize(m.cols ?? 100, m.rows ?? 30);
-    else if (m.type === 'control') att.grantControl(!!m.grant);
+    if (m?.type === 'input' && typeof m.data === 'string') att.write(m.data);
+    else if (m?.type === 'resize') att.resize(Number(m.cols) || 100, Number(m.rows) || 30);
+    else if (m?.type === 'control') {
+      att.grantControl(!!m.grant);
+      emit(db, 'terminal.control', 'human:owner', { agent: agent.slug, granted: !!m.grant }, agent.id);
+    }
   });
   ws.on('close', () => att.close());
 });
 
 wssBrowser.on('connection', async (ws: WebSocket, _req: IncomingMessage, url: URL) => {
+  ws.on('error', () => ws.terminate());
   const slug = url.searchParams.get('agent') ?? '';
+  if (!api.getAgentBySlug(db, slug)) return ws.close(1008, 'no such agent');
   const sess = browser.sessionFor(slug, projectRoot);
   const worktree = join(stateDir(projectRoot), slug);
   const avail = browser.stealthAvailable(projectRoot, worktree);
@@ -373,14 +464,14 @@ wssBrowser.on('connection', async (ws: WebSocket, _req: IncomingMessage, url: UR
   ws.on('message', (raw: unknown) => {
     let m: { type?: string; state?: browser.ControlState; x?: number; y?: number };
     try { m = JSON.parse(String(raw)); } catch { return; }
-    if (m.type === 'control' && m.state) {
-      const s = browser.setControl(slug, m.state);
+    if (m?.type === 'control' && ['agent_driving', 'help_requested', 'control_taken'].includes(m.state ?? '')) {
+      const s = browser.setControl(slug, m.state!);
       // Persisted, so the supervisor — a different process — can tell the
       // agent's NEXT turn that a human has the wheel. The turn in flight is
       // the stealth skill's to stop; this workspace cannot reach inside it.
       db.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run(`browser_control:${slug}`, m.state);
       send({ type: 'control', state: s?.control, reason: s?.reason });
-    } else if (m.type === 'click' && live && typeof m.x === 'number' && typeof m.y === 'number') {
+    } else if (m?.type === 'click' && live && typeof m.x === 'number' && typeof m.y === 'number') {
       // Only a human who took the wheel may drive. The same rule the agent is
       // held to, in the other direction.
       if (browser.sessionFor(slug, projectRoot).control !== 'control_taken') return;
@@ -389,8 +480,8 @@ wssBrowser.on('connection', async (ws: WebSocket, _req: IncomingMessage, url: UR
   });
 });
 
-server.listen(port, () => {
-  process.stdout.write(`workspace on http://127.0.0.1:${port}\n`);
+server.listen(port, host, () => {
+  process.stdout.write(`workspace on http://${host.includes(':') ? `[${host}]` : host}:${port}\n`);
   if (REQUIRE_AUTH) process.stdout.write(`token: ${TOKEN}\n`);
   process.stdout.write(`project root: ${projectRoot}\n`);
 });

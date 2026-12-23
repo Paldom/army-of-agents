@@ -38,6 +38,24 @@ jobs:
       - name: Validate GitHub workflow files
         run: check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml
 
+  # The bundled app, on the oldest and the newest Node it supports.
+  app:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22.13.0", "26"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      # Without tmux the proofs that run a turn in a real pane skip themselves.
+      - run: sudo apt-get update && sudo apt-get install --yes tmux
+      - run: npm ci && npm --prefix web ci
+        working-directory: app
+      - run: make app-check
+
   # Mirrors what skills.sh consumers run: discoverability + a real install.
   skills-sh:
     runs-on: ubuntu-latest

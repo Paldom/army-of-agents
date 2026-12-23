@@ -87,7 +87,10 @@ export function createAgent(
       a.title ?? null,
       a.persona ?? '',
       a.mission ?? '',
-      a.harness ?? null,
+      // Unstated means "whatever the orchestrator runs on": the one CLI this
+      // fleet is known to be logged in to. NULL used to reach dispatch, which
+      // ran it on codex, on a lane no backoff applied to.
+      a.harness ?? getAgentBySlug(db, 'orchestrator')?.harness ?? null,
       JSON.stringify(a.wake),
       a.status ?? 'ACTIVE',
       (a.status ?? 'ACTIVE') === 'ACTIVE' ? t : null,

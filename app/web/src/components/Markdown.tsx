@@ -35,7 +35,7 @@ function inline(t: string): string {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, txt: string, href: string) =>
       /^https?:/.test(href)
         ? `<a href="${href}" target="_blank" rel="noopener noreferrer">${txt}</a>`
-        : `<a href="#" data-rel="${esc(href)}">${txt}</a>`);
+        : `<a href="#" data-rel="${href}">${txt}</a>`);
 }
 
 function render(src: string): string {

@@ -12,7 +12,12 @@ const TOKEN_KEY = 'aoa_token';
 
 export function readToken(): string {
   const fromUrl = new URLSearchParams(window.location.search).get('token');
-  if (fromUrl) localStorage.setItem(TOKEN_KEY, fromUrl);
+  if (fromUrl) {
+    localStorage.setItem(TOKEN_KEY, fromUrl);
+    // Kept, so out of the address bar: a screenshot or a synced history entry
+    // of this page would otherwise carry the key to the machine.
+    window.history.replaceState(null, '', window.location.pathname);
+  }
   return fromUrl ?? localStorage.getItem(TOKEN_KEY) ?? '';
 }
 
@@ -67,6 +72,4 @@ export const api = {
   addBacklog: (b: { title: string; question: string }) => post('/backlog', b),
   promoteBacklog: (id: string, agent: string) => post(`/backlog/${id}/promote`, { agent }),
   addDictionary: (b: { name: string; location: string }) => post('/accounts/dictionaries', b),
-
-  voiceToken: () => post<{ signedUrl?: string; error?: string }>('/voice/token', {}),
 };

@@ -28,7 +28,7 @@ export interface Descriptor {
     /** Key under which the agent list lives (default: "agents"). */
     listKey?: string;
     /** Field names, for rosters that spell them differently. */
-    fields?: { name?: string; division?: string; status?: string; charter?: string; cadence?: string };
+    fields?: { name?: string; division?: string; status?: string; charter?: string; cadence?: string; harness?: string };
     /** Roster status values that mean "run this now". Everything else imports as DRAFT. */
     activeValues?: string[];
   };
@@ -119,7 +119,7 @@ export function parseBacklog(
     if (!head) continue;
     const tier = Number(head[1]);
     const rationale = (head[2] ?? '').trim();
-    const itemRe = /^\d+\.\s+\*\*(.+?)\*\*\.?\s*([\s\S]*?)(?=^\d+\.\s+\*\*|\n##|\z)/gm;
+    const itemRe = /^\d+\.\s+\*\*(.+?)\*\*\.?\s*([\s\S]*?)(?=^\d+\.\s+\*\*|\n##|$(?![\s\S]))/gm;
     let it: RegExpExecArray | null;
     while ((it = itemRe.exec(sec)) !== null) {
       out.push({ tier, rationale, title: it[1]!.trim(), body: it[2]!.trim().replace(/\s+/g, ' ') });
@@ -150,15 +150,19 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
           const name = String(entry[f.name ?? 'name'] ?? '');
           if (!name) continue;
           const slug = slugify(name);
+          // Before the skip: channels are rewritten below, and an agent already
+          // imported still belongs to one.
+          const division = String(entry[f.division ?? 'division'] ?? 'general');
+          divisions.set(division, [...(divisions.get(division) ?? []), slug]);
           if (getAgentBySlug(db, slug)) {
             report.agents.skipped.push(slug);
             continue;
           }
-          const division = String(entry[f.division ?? 'division'] ?? 'general');
           const rosterStatus = String(entry[f.status ?? 'status'] ?? '').toLowerCase();
           const isActive = activeValues.some((v) => rosterStatus.startsWith(v));
           const charterRel = entry[f.charter ?? 'charter'] as string | undefined;
           const cadence = entry[f.cadence ?? 'cadence'] as string | undefined;
+          const harness = entry[f.harness ?? 'harness'] as string | undefined;
 
           // The charter IS the contract: it becomes the persisted system prompt.
           let persona = '';
@@ -178,11 +182,11 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
             // Anything not clearly active imports as DRAFT. An import must not
             // start unfamiliar agents; a human activates them.
             status: isActive ? 'ACTIVE' : 'DRAFT',
+            ...(harness ? { harness: String(harness) } : {}),
             ...(charterRel ? { docsRef: dirname(charterRel) } : {}),
           });
           report.agents.imported++;
           isActive ? report.agents.active++ : report.agents.draft++;
-          divisions.set(division, [...(divisions.get(division) ?? []), slug]);
         }
 
         // Divisions become channels. Channels are data, so this is just a row.
@@ -197,6 +201,10 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
       return row?.id ?? null;
     };
 
+    // Importing again is how a workload that keeps its files is followed, so
+    // everything below files only what an earlier import did not.
+    const seen = (sql: string, ...args: unknown[]): boolean => !!db.prepare(sql).get(...args);
+
     // ── open questions ──────────────────────────────────────────────────────
     if (d.outbox) {
       const raw = readIfPresent(d.root, d.outbox.path, report.missing);
@@ -206,9 +214,11 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
         const target = orch?.id ?? anyAgent();
         if (target) {
           for (const item of open) {
+            const prompt = `[${item.ref}] ${item.title}`;
+            if (seen('SELECT 1 FROM approval_requests WHERE imported = 1 AND prompt = ?', prompt)) continue;
             ask(db, {
               agentId: target,
-              prompt: `[${item.ref}] ${item.title}`,
+              prompt,
               evidence: [{ source: d.outbox.path, quote: item.body.slice(0, 500) }],
               imported: true,
             });
@@ -223,6 +233,7 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
       const raw = readIfPresent(d.root, d.backlog.path, report.missing);
       if (raw) {
         for (const item of parseBacklog(raw)) {
+          if (seen(`SELECT 1 FROM backlog_items WHERE raised_by = 'import' AND title = ? AND question = ?`, item.title, item.body || item.title)) continue;
           addBacklogItem(db, {
             title: item.title,
             question: item.body || item.title,
@@ -239,11 +250,9 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
     const orchId = getAgentBySlug(db, 'orchestrator')?.id ?? anyAgent();
     if (d.decisions && orchId) {
       const raw = readIfPresent(d.root, d.decisions.path, report.missing);
-      if (raw && raw.trim()) {
-        appendMessage(db, {
-          agentId: orchId, kind: 'event', author: 'import',
-          body: `Imported decision log (${d.decisions.path}), ${raw.split('\n').length} lines. Read-only history.`,
-        });
+      const body = `Imported decision log (${d.decisions.path}), ${raw?.split('\n').length} lines. Read-only history.`;
+      if (raw?.trim() && !seen(`SELECT 1 FROM messages WHERE author = 'import' AND body = ?`, body)) {
+        appendMessage(db, { agentId: orchId, kind: 'event', author: 'import', body });
       }
     }
     if (d.digest && orchId) {
@@ -258,10 +267,11 @@ export function runImport(db: Db, d: Descriptor): ImportReport {
           .sort()
           .slice(-(d.digest.limit ?? 5));
         for (const f of files) {
-          const body = readFileSync(join(dir, f), 'utf8');
+          const body = `${f}: ${firstLine(readFileSync(join(dir, f), 'utf8'))}`;
+          if (seen(`SELECT 1 FROM messages WHERE author = 'import' AND body = ?`, body)) continue;
           appendMessage(db, {
             agentId: orchId, kind: 'report', author: 'import',
-            body: `${f}: ${firstLine(body)}`,
+            body,
             meta: { source: relative(d.root, join(dir, f)) },
           });
           report.reports++;

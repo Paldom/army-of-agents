@@ -8,3 +8,12 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # The server listens on a socket and renders what agents write, so its
+  # dependencies matter. One pull request per app, not one per package.
+  - package-ecosystem: npm
+    directories: [/app, /app/web]
+    schedule:
+      interval: monthly
+    groups:
+      app:
+        patterns: ["*"]

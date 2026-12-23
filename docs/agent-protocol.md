@@ -90,7 +90,8 @@ exactly one process, so installing the hook in both does not double it.
 An `ask.opened` payload carries the ask id, the agent, the prompt, the options,
 whether it is gated, and the action hash and policy version — enough for a
 phone to render it and to `POST /api/asks/<id>/answer` with the binding it was
-shown. Gated asks are flagged and cannot be answered from anywhere.
+shown. Gated asks are flagged and cannot be answered from anywhere; only code
+that calls `ask()` with `gated: true` files one, never an `ASK:` line.
 
 For durable delivery, tail the `events` table instead; it is the authority.
 
@@ -132,9 +133,25 @@ skill's to stop, which this workspace cannot reach into. Behind a TLS
 terminator set `AOA_PUBLIC_ORIGIN` to the browser-facing origin, or the
 WebSocket upgrades are refused as cross-origin.
 
+## Who may talk to the server
+
+It listens on `127.0.0.1` unless `AOA_HOST` says otherwise. Every `/api` call
+needs `Authorization: Bearer <AOA_TOKEN>`; the two WebSockets take the same token
+as `?token=`. Before the token is looked at, a request is refused when:
+
+- its `Host` is not `localhost`, an IP address, `AOA_HOST` or a host named in
+  `AOA_PUBLIC_ORIGIN`: a web page can point its own domain at your machine;
+- it carries an `Origin` that is neither this server nor in `AOA_PUBLIC_ORIGIN`.
+
+`POST /api/join/<grant>/result` is the one call without the token. The grant is
+its credential: random, good once, for an hour, and for one untrusted message.
+
+`GET` and `PUT /api/file` stay inside the project after symlinks are resolved,
+and never touch `.git` or `.env` files.
+
 ## The doctor
 
 `GET /api/doctor`, rendered on Status: node, acpx, each harness CLI on PATH,
-tmux, node-pty, git, the state directory, the browser toolchain, voice, the
+tmux, node-pty, git, the state directory, the browser toolchain, the
 event hook, and whether the orchestrator's harness matches the environment.
 Optional pieces show as `off` with what turning them on would change.

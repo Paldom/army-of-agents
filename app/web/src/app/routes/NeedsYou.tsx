@@ -71,13 +71,18 @@ export function NeedsYou() {
 
 function AskCard({ ask }: { ask: Ask }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const [text, setText] = useState('');
   const answer = useAnswer();
   const openAgent = useUi((s) => s.openAgent);
+  // An ask without options wants words. There was nowhere to type them, so the
+  // agent waited for an answer this screen could not give.
+  const typed = ask.options.length === 0;
+  const ready = !ask.gated && (typed ? !!text.trim() : !!picked);
 
   const submit = () => {
-    if (!picked) return;
+    if (!ready) return;
     answer.mutate({
-      askId: ask.askId, optionId: picked,
+      askId: ask.askId, ...(picked ? { optionId: picked } : { text: text.trim() }),
       ...(ask.actionHash ? { actionHash: ask.actionHash } : {}),
       ...(ask.policyVersion ? { policyVersion: ask.policyVersion } : {}),
     });
@@ -113,6 +118,16 @@ function AskCard({ ask }: { ask: Ask }) {
             This workspace carries owner authority for everything else, but it holds no mint for
             verbs that move value. <span className="font-mono">grant: none minted</span>
           </div>
+        ) : typed ? (
+          <textarea
+            data-testid="ask-text"
+            aria-label={`Answer ${ask.agent}`}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(); }}
+            placeholder="Type your answer"
+            className="min-h-[60px] w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-[14px] outline-none focus:border-muted-fg/50"
+          />
         ) : (
           ask.options.map((o) => (
             <button
@@ -152,7 +167,7 @@ function AskCard({ ask }: { ask: Ask }) {
       </CardBody>
 
       <CardFoot>
-        <Button variant="primary" data-testid="answer" disabled={ask.gated || !picked} onClick={submit}>
+        <Button variant="primary" data-testid="answer" disabled={!ready} onClick={submit}>
           Answer
         </Button>
         <Button onClick={() => openAgent(ask.agent)}>Open thread</Button>
